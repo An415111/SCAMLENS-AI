@@ -1,5 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { supabase, isSupabaseConfigured } from '../config/supabase';
+import {
+  getSupabaseClient,
+  getIsSupabaseConfigured,
+  initializeSupabase,
+} from '../config/supabase';
+import { fetchPublicConfig } from '../services/api';
 
 const AuthContext = createContext(null);
 
@@ -26,11 +31,15 @@ function readGuestPrefs() {
 export function AuthProvider({ children }) {
   const [session, setSession] = useState(null);
   const [user, setUser] = useState(null);
-  const [profile, setProfile] = useState(() => (isSupabaseConfigured ? null : readGuestPrefs()));
-  const [loading, setLoading] = useState(isSupabaseConfigured);
+  const [supabaseReady, setSupabaseReady] = useState(() => getIsSupabaseConfigured());
+  const [profile, setProfile] = useState(() =>
+    getIsSupabaseConfigured() ? null : readGuestPrefs()
+  );
+  const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState(null);
 
   const loadProfile = useCallback(async (authUser) => {
+    const supabase = getSupabaseClient();
     if (!supabase || !authUser) {
       setProfile(readGuestPrefs());
       return;
@@ -82,39 +91,66 @@ export function AuthProvider({ children }) {
   }, []);
 
   useEffect(() => {
-    if (!isSupabaseConfigured || !supabase) {
-      setLoading(false);
-      return;
+    let mounted = true;
+    let subscription = null;
+
+    async function bootstrapAuth() {
+      let client = getSupabaseClient();
+
+      // If Vite build-time env vars were unavailable (e.g. Embarko runtime secrets),
+      // fetch strictly public Supabase config from our backend /api/config endpoint.
+      if (!client || !getIsSupabaseConfigured()) {
+        try {
+          const config = await fetchPublicConfig();
+          if (config?.supabaseUrl && config?.supabaseAnonKey) {
+            client = initializeSupabase(config.supabaseUrl, config.supabaseAnonKey);
+          }
+        } catch {
+          // Backend unreachable or config unavailable — fall back gracefully to Guest Mode
+        }
+      }
+
+      if (!mounted) return;
+
+      const configured = Boolean(client && getIsSupabaseConfigured());
+      setSupabaseReady(configured);
+
+      if (!configured || !client) {
+        setProfile(readGuestPrefs());
+        setLoading(false);
+        return;
+      }
+
+      try {
+        const { data, error } = await client.auth.getSession();
+        if (!mounted) return;
+        if (error) setAuthError(error.message);
+        const currentSession = data?.session || null;
+        setSession(currentSession);
+        setUser(currentSession?.user || null);
+        if (currentSession?.user) {
+          await loadProfile(currentSession.user);
+        } else {
+          setProfile(readGuestPrefs());
+        }
+      } finally {
+        if (mounted) setLoading(false);
+      }
+
+      const authListener = client.auth.onAuthStateChange((_event, nextSession) => {
+        if (!mounted) return;
+        setSession(nextSession);
+        setUser(nextSession?.user || null);
+        if (nextSession?.user) {
+          loadProfile(nextSession.user);
+        } else {
+          setProfile(readGuestPrefs());
+        }
+      });
+      subscription = authListener?.data?.subscription || null;
     }
 
-    let mounted = true;
-    supabase.auth.getSession().then(({ data, error }) => {
-      if (!mounted) return;
-      if (error) setAuthError(error.message);
-      const currentSession = data?.session || null;
-      setSession(currentSession);
-      setUser(currentSession?.user || null);
-      if (currentSession?.user) {
-        loadProfile(currentSession.user).finally(() => {
-          if (mounted) setLoading(false);
-        });
-      } else {
-        setLoading(false);
-      }
-    });
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      if (!mounted) return;
-      setSession(nextSession);
-      setUser(nextSession?.user || null);
-      if (nextSession?.user) {
-        loadProfile(nextSession.user);
-      } else {
-        setProfile(readGuestPrefs());
-      }
-    });
+    bootstrapAuth();
 
     return () => {
       mounted = false;
@@ -123,7 +159,8 @@ export function AuthProvider({ children }) {
   }, [loadProfile]);
 
   const signUp = async ({ fullName, email, password }) => {
-    if (!isSupabaseConfigured || !supabase) {
+    const supabase = getSupabaseClient();
+    if (!supabaseReady || !supabase) {
       throw new Error(
         'Supabase authentication is not configured yet. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to enable user accounts.'
       );
@@ -141,7 +178,8 @@ export function AuthProvider({ children }) {
   };
 
   const signIn = async ({ email, password }) => {
-    if (!isSupabaseConfigured || !supabase) {
+    const supabase = getSupabaseClient();
+    if (!supabaseReady || !supabase) {
       throw new Error(
         'Supabase authentication is not configured yet. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to enable login.'
       );
@@ -155,7 +193,8 @@ export function AuthProvider({ children }) {
   };
 
   const signOut = async () => {
-    if (isSupabaseConfigured && supabase) {
+    const supabase = getSupabaseClient();
+    if (supabaseReady && supabase) {
       await supabase.auth.signOut();
     }
     setSession(null);
@@ -164,7 +203,8 @@ export function AuthProvider({ children }) {
   };
 
   const resetPassword = async (email) => {
-    if (!isSupabaseConfigured || !supabase) {
+    const supabase = getSupabaseClient();
+    if (!supabaseReady || !supabase) {
       throw new Error(
         'Password reset requires Supabase to be configured in your environment variables.'
       );
@@ -177,7 +217,8 @@ export function AuthProvider({ children }) {
   };
 
   const updateProfile = async (updates) => {
-    if (isSupabaseConfigured && supabase && user) {
+    const supabase = getSupabaseClient();
+    if (supabaseReady && supabase && user) {
       const payload = {
         full_name: updates.full_name,
         preferred_language: updates.preferred_language,
@@ -208,7 +249,8 @@ export function AuthProvider({ children }) {
   };
 
   const deleteAccountData = async () => {
-    if (isSupabaseConfigured && supabase && user) {
+    const supabase = getSupabaseClient();
+    if (supabaseReady && supabase && user) {
       const { error } = await supabase.rpc('delete_user_data');
       if (error) {
         // Fallback: delete scan history and profile directly under RLS
@@ -237,7 +279,7 @@ export function AuthProvider({ children }) {
         loading,
         authError,
         isAuthenticated: Boolean(user),
-        isSupabaseConfigured,
+        isSupabaseConfigured: supabaseReady,
         signUp,
         signIn,
         signOut,

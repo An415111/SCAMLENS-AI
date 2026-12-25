@@ -7,7 +7,7 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 
 export default function LoginPage() {
-  const { signIn, isSupabaseConfigured } = useAuth();
+  const { signIn, isSupabaseConfigured, loading: authLoading } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
   const location = useLocation();
@@ -59,7 +59,7 @@ export default function LoginPage() {
             </p>
           </div>
 
-          {!isSupabaseConfigured && (
+          {!authLoading && !isSupabaseConfigured && (
             <div className="mb-5 rounded-[12px] border border-[#C9DCFF] bg-brand-light p-3.5 flex items-start gap-2.5 text-xs text-[#2B4B91] leading-relaxed">
               <Info className="h-4 w-4 text-brand shrink-0 mt-0.5" />
               <div>

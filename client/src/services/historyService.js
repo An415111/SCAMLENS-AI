@@ -1,4 +1,4 @@
-import { supabase, isSupabaseConfigured } from '../config/supabase';
+import { getSupabaseClient, getIsSupabaseConfigured } from '../config/supabase';
 
 const GUEST_STORAGE_KEY = 'scamlens_guest_scan_history_v1';
 
@@ -22,7 +22,8 @@ function writeGuestHistory(items) {
 }
 
 export async function fetchScanHistory(userId) {
-  if (isSupabaseConfigured && supabase && userId) {
+  const supabase = getSupabaseClient();
+  if (getIsSupabaseConfigured() && supabase && userId) {
     const { data, error } = await supabase
       .from('scan_history')
       .select('id, scan_type, risk_level, risk_score, summary, analysis_result, content_saved, raw_content, created_at')
@@ -53,7 +54,8 @@ export async function saveScanRecord({
     raw_content: saveRawContent && rawContent ? String(rawContent).slice(0, 6000) : null,
   };
 
-  if (isSupabaseConfigured && supabase && userId) {
+  const supabase = getSupabaseClient();
+  if (getIsSupabaseConfigured() && supabase && userId) {
     const { data, error } = await supabase
       .from('scan_history')
       .insert([{ ...payload, user_id: userId }])
@@ -75,7 +77,8 @@ export async function saveScanRecord({
 }
 
 export async function deleteScanRecord({ userId, recordId }) {
-  if (isSupabaseConfigured && supabase && userId) {
+  const supabase = getSupabaseClient();
+  if (getIsSupabaseConfigured() && supabase && userId) {
     const { error } = await supabase
       .from('scan_history')
       .delete()
@@ -92,7 +95,8 @@ export async function deleteScanRecord({ userId, recordId }) {
 }
 
 export async function clearAllScanHistory(userId) {
-  if (isSupabaseConfigured && supabase && userId) {
+  const supabase = getSupabaseClient();
+  if (getIsSupabaseConfigured() && supabase && userId) {
     const { error } = await supabase
       .from('scan_history')
       .delete()

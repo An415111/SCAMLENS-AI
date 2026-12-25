@@ -5,10 +5,11 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 
-import { env, isGeminiConfigured } from './config/env.js';
+import { env, isGeminiConfigured, isSupabasePublicConfigured } from './config/env.js';
 import { generalLimiter } from './middleware/rateLimiter.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import healthRoutes from './routes/healthRoutes.js';
+import configRoutes from './routes/configRoutes.js';
 import analyzeRoutes from './routes/analyzeRoutes.js';
 import assistantRoutes from './routes/assistantRoutes.js';
 
@@ -28,23 +29,36 @@ app.use(
   })
 );
 
-// CORS configuration
+// CORS configuration (automatically permits same-origin requests on any deployed domain)
 app.use(
-  cors({
-    origin(origin, callback) {
-      // Allow same-origin / curl / server-to-server requests with no Origin header
-      if (!origin) return callback(null, true);
-      if (env.corsOrigins.includes('*') || env.corsOrigins.includes(origin)) {
-        return callback(null, true);
+  cors((req, callback) => {
+    const origin = req.header('Origin');
+    const baseOpts = {
+      methods: ['GET', 'POST', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'Authorization'],
+    };
+    if (!origin) return callback(null, { ...baseOpts, origin: true });
+
+    // Allow same-origin requests (e.g. POST from https://<app>.embarko.app to itself)
+    const host = req.header('x-forwarded-host') || req.header('host');
+    if (host) {
+      try {
+        if (new URL(origin).host === host) {
+          return callback(null, { ...baseOpts, origin: true });
+        }
+      } catch {
+        // Invalid Origin header — fall through to strict checks
       }
-      // In development, allow localhost origins
-      if (!env.isProduction && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
-        return callback(null, true);
-      }
-      return callback(new Error('Origin not allowed by CORS policy.'));
-    },
-    methods: ['GET', 'POST', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization'],
+    }
+
+    if (env.corsOrigins.includes('*') || env.corsOrigins.includes(origin)) {
+      return callback(null, { ...baseOpts, origin: true });
+    }
+    // In development, allow localhost origins
+    if (!env.isProduction && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
+      return callback(null, { ...baseOpts, origin: true });
+    }
+    return callback(new Error('Origin not allowed by CORS policy.'));
   })
 );
 
@@ -57,6 +71,7 @@ app.use('/api', generalLimiter);
 
 // API Routes
 app.use('/api/health', healthRoutes);
+app.use('/api/config', configRoutes);
 app.use('/api/analyze', analyzeRoutes);
 app.use('/api/assistant', assistantRoutes);
 
@@ -75,11 +90,18 @@ if (fs.existsSync(clientDistPath)) {
 // Centralized error handler
 app.use(errorHandler);
 
-app.listen(env.port, () => {
-  console.log(`[ScamLens AI] Server running on port ${env.port} (${env.nodeEnv})`);
+app.listen(env.port, '0.0.0.0', () => {
+  console.log(`[ScamLens AI] Server running on http://0.0.0.0:${env.port} (${env.nodeEnv})`);
   console.log(
     `[ScamLens AI] Gemini AI: ${
       isGeminiConfigured() ? `configured (${env.geminiModel})` : 'NOT configured (set GEMINI_API_KEY)'
+    }`
+  );
+  console.log(
+    `[ScamLens AI] Supabase public config: ${
+      isSupabasePublicConfigured()
+        ? 'configured'
+        : 'NOT configured (set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY)'
     }`
   );
   if (fs.existsSync(clientDistPath)) {

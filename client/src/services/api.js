@@ -49,6 +49,10 @@ export function checkApiHealth() {
   return request('/api/health', { method: 'GET' });
 }
 
+export function fetchPublicConfig() {
+  return request('/api/config', { method: 'GET' });
+}
+
 export function analyzeMessageApi(message) {
   return request('/api/analyze/message', {
     method: 'POST',

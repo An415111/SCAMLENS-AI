@@ -15,7 +15,7 @@ function getPasswordChecks(pw) {
 }
 
 export default function RegisterPage() {
-  const { signUp, isSupabaseConfigured } = useAuth();
+  const { signUp, isSupabaseConfigured, loading: authLoading } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
 
@@ -84,7 +84,7 @@ export default function RegisterPage() {
             </p>
           </div>
 
-          {!isSupabaseConfigured && (
+          {!authLoading && !isSupabaseConfigured && (
             <div className="mb-5 rounded-[12px] border border-[#C9DCFF] bg-brand-light p-3.5 flex items-start gap-2.5 text-xs text-[#2B4B91] leading-relaxed">
               <Info className="h-4 w-4 text-brand shrink-0 mt-0.5" />
               <p>
